@@ -62,7 +62,11 @@ function App() {
   const [selectedPriority, setSelectedPriority] = useState<TaskPriority | 'All'>('All');
   const [selectedRecurrence, setSelectedRecurrence] = useState<Recurrence | 'All'>('All');
   const [visibleMessage, setVisibleMessage] = useState(0);
+  const [swipeState, setSwipeState] = useState<{ id: string; offset: number } | null>(null);
+  const [confettiPieces, setConfettiPieces] = useState<{ id: number; left: number; delay: number; hue: number; rotation: number }[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const swipeStartX = useRef(0);
+  const confettiTimeout = useRef<number | null>(null);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -108,16 +112,32 @@ function App() {
     inputRef.current?.focus();
   };
 
+  const triggerConfetti = () => {
+    const pieces = Array.from({ length: 16 }, (_, index) => ({
+      id: index,
+      left: Math.random() * 100,
+      delay: Math.random() * 0.25,
+      hue: 280 + Math.random() * 80,
+      rotation: Math.random() * 360,
+    }));
+    setConfettiPieces(pieces);
+    if (confettiTimeout.current) {
+      window.clearTimeout(confettiTimeout.current);
+    }
+    confettiTimeout.current = window.setTimeout(() => setConfettiPieces([]), 1800);
+  };
+
   const toggleComplete = (id: string) => {
     setTasks((prev) =>
-      prev.map((task) =>
-        task.id === id
-          ? {
-              ...task,
-              completed: !task.completed,
-            }
-          : task
-      )
+      prev.map((task) => {
+        if (task.id !== id) return task;
+        const wasCompleted = task.completed;
+        const updated = { ...task, completed: !task.completed };
+        if (!wasCompleted && updated.completed) {
+          triggerConfetti();
+        }
+        return updated;
+      })
     );
   };
 
@@ -137,6 +157,31 @@ function App() {
       copy.splice(destIndex, 0, moved);
       return copy;
     });
+  };
+
+  const handleTouchStart = (event: React.TouchEvent<HTMLLIElement>, id: string) => {
+    swipeStartX.current = event.touches[0]?.clientX ?? 0;
+    setSwipeState({ id, offset: 0 });
+  };
+
+  const handleTouchMove = (event: React.TouchEvent<HTMLLIElement>, id: string) => {
+    const currentX = event.touches[0]?.clientX ?? 0;
+    const offset = Math.min(120, Math.max(-120, currentX - swipeStartX.current));
+    setSwipeState({ id, offset });
+  };
+
+  const handleTouchEnd = (id: string) => {
+    if (!swipeState || swipeState.id !== id) {
+      setSwipeState(null);
+      return;
+    }
+    const threshold = 80;
+    if (swipeState.offset > threshold) {
+      toggleComplete(id);
+    } else if (swipeState.offset < -threshold) {
+      deleteTask(id);
+    }
+    setSwipeState(null);
   };
 
   const onSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -292,10 +337,21 @@ function App() {
           ) : (
             <ul className="task-list">
               {filteredTasks.map((task, index) => (
-                <li key={task.id} className={`task-item ${task.completed ? 'completed' : ''}`} draggable onDragStart={(event) => event.dataTransfer.setData('text/plain', String(index))} onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
-                      const sourceIndex = Number(event.dataTransfer.getData('text/plain'));
-                      reorderTask(sourceIndex, index);
-                    }}>
+                <li
+                  key={task.id}
+                  className={`task-item ${task.completed ? 'completed' : ''} ${swipeState?.id === task.id ? 'swiping' : ''}`}
+                  draggable
+                  onDragStart={(event) => event.dataTransfer.setData('text/plain', String(index))}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    const sourceIndex = Number(event.dataTransfer.getData('text/plain'));
+                    reorderTask(sourceIndex, index);
+                  }}
+                  onTouchStart={(event) => handleTouchStart(event, task.id)}
+                  onTouchMove={(event) => handleTouchMove(event, task.id)}
+                  onTouchEnd={() => handleTouchEnd(task.id)}
+                  style={{ transform: swipeState?.id === task.id ? `translateX(${swipeState.offset}px)` : undefined }}
+                >
                   <button className="checkbox" onClick={() => toggleComplete(task.id)} aria-label={`Mark ${task.title} complete`}>
                     {task.completed ? '✓' : ''}
                   </button>
@@ -336,6 +392,22 @@ function App() {
             </ul>
           )}
         </section>
+        {confettiPieces.length > 0 && (
+          <div className="confetti-wrap" aria-hidden="true">
+            {confettiPieces.map((piece) => (
+              <span
+                key={piece.id}
+                className="confetti-piece"
+                style={{
+                  left: `${piece.left}%`,
+                  background: `hsl(${piece.hue}, 80%, 72%)`,
+                  transform: `rotate(${piece.rotation}deg)`,
+                  animationDelay: `${piece.delay}s`,
+                }}
+              />
+            ))}
+          </div>
+        )}
         <button className="mobile-add" type="button" onClick={() => inputRef.current?.focus()} aria-label="Add new task">
           +
         </button>
